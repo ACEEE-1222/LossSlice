@@ -1,0 +1,1343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LossSlice: Decoupling Context Access from Token Updates in Shared-KV Transformers</title>
+  <meta name="description" content="LossSlice exploits cross-layer KV sharing to skip unsupervised reader updates in multi-turn agent post-training, accelerating DeepSeek-V4.1-Flash by 1.54x and Gemma-4-E4B by 1.47x." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #fafbfd;
+      --surface: #ffffff;
+      --surface-soft: #f3f6fa;
+      --border: #e2e8f0;
+      --ink: #182230;
+      --muted: #4b5d73;
+      --subtle: #78899f;
+
+      --blue: #4e82b4;
+      --blue-fill: #e2eef9;
+      --green: #52946f;
+      --green-fill: #e3f2e9;
+      --coral: #c65546;
+      --coral-soft: #f3cfc8;
+      --coral-fill: #fbf0ee;
+      --unused: #f2f4f8;
+
+      --radius: 14px;
+      --radius-sm: 9px;
+      --shadow-sm: 0 1px 3px rgba(24, 34, 48, 0.05), 0 1px 2px rgba(24, 34, 48, 0.03);
+      --shadow-md: 0 12px 32px rgba(24, 34, 48, 0.07), 0 2px 6px rgba(24, 34, 48, 0.03);
+      --max-w: 1020px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* Navbar */
+    .nav {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(250, 251, 253, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 1.02rem;
+      color: var(--ink);
+      letter-spacing: -0.02em;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      background: linear-gradient(135deg, var(--green), var(--blue));
+    }
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+      font-size: 0.88rem;
+      font-weight: 500;
+    }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--ink); text-decoration: none; }
+
+    /* Container */
+    .wrap {
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 52px 0 36px;
+      text-align: center;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: var(--blue-fill);
+      color: #2d5983;
+      font-size: 0.8rem;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      margin-bottom: 18px;
+    }
+    h1 {
+      margin: 0 auto 14px;
+      max-width: 860px;
+      font-family: "Newsreader", Georgia, serif;
+      font-size: clamp(2rem, 4.2vw, 3.05rem);
+      font-weight: 600;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .authors {
+      margin: 0 auto 22px;
+      font-size: 0.96rem;
+      color: var(--muted);
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+      margin-bottom: 30px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 9px 18px;
+      border-radius: 999px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: var(--shadow-sm);
+      transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+    }
+    .btn:hover {
+      transform: translateY(-1px);
+      border-color: #b7c6d8;
+      box-shadow: 0 4px 12px rgba(24, 34, 48, 0.08);
+      text-decoration: none;
+    }
+    .btn-primary {
+      background: var(--ink);
+      color: #ffffff;
+      border-color: var(--ink);
+    }
+    .btn-primary:hover {
+      background: #243347;
+      border-color: #243347;
+      color: #ffffff;
+    }
+
+    .banner-frame {
+      margin: 0 auto 26px;
+      border-radius: 18px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-md);
+      background: var(--surface);
+    }
+    .banner-frame img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      text-align: left;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 18px 16px;
+      box-shadow: var(--shadow-sm);
+    }
+    .kpi-val {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 1.75rem;
+      font-weight: 600;
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+      margin-bottom: 6px;
+    }
+    .kpi-val.c-coral { color: var(--coral); }
+    .kpi-val.c-green { color: var(--green); }
+    .kpi-val.c-blue { color: var(--blue); }
+    .kpi-label {
+      font-size: 0.82rem;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    /* Sections */
+    section {
+      padding: 44px 0;
+      border-top: 1px solid var(--border);
+    }
+    .sec-head {
+      margin-bottom: 22px;
+    }
+    .sec-kicker {
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--blue);
+      margin-bottom: 6px;
+    }
+    h2 {
+      margin: 0 0 8px;
+      font-family: "Newsreader", Georgia, serif;
+      font-size: clamp(1.5rem, 2.8vw, 2rem);
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+    .sec-desc {
+      margin: 0;
+      max-width: 760px;
+      color: var(--muted);
+      font-size: 0.96rem;
+    }
+
+    /* Abstract card */
+    .abstract-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 26px 28px;
+      box-shadow: var(--shadow-sm);
+    }
+    .abstract-card p { margin: 0 0 14px; color: #2a394b; }
+    .abstract-card p:last-child { margin-bottom: 0; }
+    .pull-quote {
+      margin: 18px 0;
+      padding: 14px 18px;
+      border-left: 3px solid var(--blue);
+      background: var(--blue-fill);
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      font-family: "Newsreader", Georgia, serif;
+      font-style: italic;
+      font-size: 1.15rem;
+      color: #1f3d5c;
+    }
+
+    /* Interactive Demo Card */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: var(--shadow-sm);
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .ctrl-group label {
+      display: block;
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--subtle);
+      margin-bottom: 8px;
+    }
+    .seg {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .seg button {
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--muted);
+      padding: 6px 11px;
+      border-radius: 8px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }
+    .seg button:hover { border-color: #b7c6d8; color: var(--ink); }
+    .seg button.active {
+      background: var(--ink);
+      color: #ffffff;
+      border-color: var(--ink);
+    }
+    .seg button:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    .slider-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 6px;
+    }
+    .slider-wrap input[type="range"] {
+      flex: 1;
+      accent-color: var(--coral);
+      cursor: pointer;
+    }
+    .slider-badge {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--coral-fill);
+      color: var(--coral);
+      min-width: 54px;
+      text-align: center;
+    }
+
+    /* Token-Layer Grid */
+    .grid-stage {
+      overflow-x: auto;
+      padding: 4px 0 8px;
+    }
+    .matrix {
+      display: grid;
+      grid-template-columns: 78px repeat(16, minmax(28px, 1fr));
+      gap: 4px;
+      align-items: center;
+      min-width: 580px;
+    }
+    .row-lbl {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.75rem;
+      color: var(--muted);
+      text-align: right;
+      padding-right: 10px;
+      font-weight: 500;
+    }
+    .tok-hdr {
+      text-align: center;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.72rem;
+      color: var(--subtle);
+      padding: 4px 0;
+      border-radius: 6px;
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.12s;
+    }
+    .tok-hdr:hover { background: var(--surface-soft); color: var(--ink); }
+    .tok-hdr.is-sup {
+      color: var(--green);
+      font-weight: 700;
+      background: var(--green-fill);
+    }
+    .cell {
+      height: 26px;
+      border-radius: 5px;
+      border: 1px solid #dde4ee;
+      background: var(--unused);
+      transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
+    }
+    .cell.sup {
+      background: var(--green);
+      border-color: #3f7c59;
+    }
+    .cell.local {
+      background: var(--coral-soft);
+      border-color: #dfa69b;
+    }
+    .cell.omitted {
+      background: repeating-linear-gradient(
+        -45deg,
+        #fff7f6,
+        #fff7f6 4px,
+        #e4968b 4px,
+        #e4968b 6.5px
+      );
+      border-color: var(--coral);
+    }
+    .cell.full-std {
+      background: #9fb8d1;
+      border-color: #7c9bb9;
+    }
+    .kv-sep {
+      grid-column: 1 / -1;
+      height: 8px;
+    }
+    .kv-cell {
+      height: 22px;
+      border-radius: 5px;
+      background: var(--blue-fill);
+      border: 1px solid #9dc0e0;
+    }
+    .kv-cell.std-off {
+      background: repeating-linear-gradient(
+        45deg,
+        #f5f7fa,
+        #f5f7fa 4px,
+        #e3e8ef 4px,
+        #e3e8ef 6px
+      );
+      border-color: #d1d9e4;
+    }
+
+    .legend-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .leg-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .swatch {
+      width: 14px;
+      height: 14px;
+      border-radius: 4px;
+      border: 1px solid #cbd5e1;
+      display: inline-block;
+    }
+    .demo-stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+    .stat-box {
+      background: var(--surface-soft);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+    }
+    .stat-box .k { font-size: 0.74rem; font-weight: 600; color: var(--subtle); text-transform: uppercase; letter-spacing: 0.05em; }
+    .stat-box .v { font-family: "JetBrains Mono", monospace; font-size: 1.25rem; font-weight: 600; color: var(--ink); margin-top: 2px; }
+    .demo-note {
+      margin-top: 14px;
+      font-size: 0.88rem;
+      color: var(--muted);
+      background: #f8fafd;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 11px 14px;
+    }
+
+    /* Analysis Dual Panel */
+    .two-col {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 18px;
+    }
+    .chart-title {
+      font-weight: 700;
+      font-size: 0.95rem;
+      margin: 0 0 4px;
+    }
+    .chart-sub {
+      font-size: 0.82rem;
+      color: var(--subtle);
+      margin: 0 0 14px;
+    }
+    .budget-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+    .budget-pills button {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .budget-pills button.active {
+      background: var(--coral);
+      border-color: var(--coral);
+      color: #ffffff;
+    }
+    .bar-row {
+      margin-bottom: 12px;
+    }
+    .bar-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.82rem;
+      margin-bottom: 5px;
+    }
+    .bar-meta span:last-child {
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 600;
+    }
+    .bar-track {
+      height: 11px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+
+    /* Tabs & Tables */
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    .tabs button {
+      padding: 8px 15px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tabs button.active {
+      background: var(--ink);
+      color: #ffffff;
+      border-color: var(--ink);
+    }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    .tbl-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+    th, td {
+      padding: 10px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    th {
+      font-size: 0.77rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--subtle);
+      background: var(--surface-soft);
+      font-weight: 700;
+    }
+    td.num, th.num {
+      text-align: right;
+      font-family: "JetBrains Mono", monospace;
+    }
+    tr.hi-green { background: var(--green-fill); }
+    tr.hi-coral { background: var(--coral-fill); }
+    .tab-takeaway {
+      margin-top: 14px;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+
+    /* Loop bars */
+    .loop-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+      margin-top: 8px;
+    }
+    .loop-card {
+      background: var(--surface-soft);
+      border-radius: var(--radius-sm);
+      padding: 16px;
+    }
+    .loop-card h4 { margin: 0 0 10px; font-size: 0.92rem; }
+
+    /* BibTeX */
+    .bib-box {
+      position: relative;
+      background: #182230;
+      color: #e6edf6;
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.83rem;
+      line-height: 1.6;
+      overflow-x: auto;
+    }
+    .copy-btn {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .copy-btn:hover { background: rgba(255, 255, 255, 0.22); }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 0 44px;
+      text-align: center;
+      font-size: 0.84rem;
+      color: var(--subtle);
+    }
+
+    @media (max-width: 820px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+      .two-col { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+<nav class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="#top"><span class="brand-dot"></span>LossSlice</a>
+    <div class="nav-links">
+      <a href="#abstract">Overview</a>
+      <a href="#playground">Interactive Demo</a>
+      <a href="#analysis">Why One Window</a>
+      <a href="#results">Results</a>
+      <a href="#citation">Citation</a>
+      <a href="https://github.com/ACEEE-1222/LossSlice" target="_blank" rel="noopener">Code</a>
+    </div>
+  </div>
+</nav>
+
+<main id="top" class="wrap">
+
+  <!-- HERO -->
+  <header class="hero">
+    <div class="eyebrow">Shared-KV Transformers &middot; Sparse Agent Post-Training</div>
+    <h1>LossSlice: Decoupling Context Access from Token Updates in Shared-KV Transformers</h1>
+    <!-- Replace with final authors and affiliations before public release -->
+    <p class="authors">Anonymous ACL Submission</p>
+
+    <div class="cta-row">
+      <!-- Uncomment when arXiv preprint is live:
+      <a class="btn btn-primary" href="https://arxiv.org/abs/XXXX.XXXXX" target="_blank" rel="noopener">Paper (arXiv)</a>
+      -->
+      <a class="btn btn-primary" href="https://github.com/ACEEE-1222/LossSlice" target="_blank" rel="noopener">GitHub Code</a>
+      <a class="btn" href="#playground">Interactive Slicer</a>
+      <a class="btn" href="#results">Benchmarks</a>
+      <a class="btn" href="#citation">BibTeX</a>
+    </div>
+
+    <div class="banner-frame">
+      <img src="assets/banner.jpg" alt="LossSlice — Read All. Update Only What Matters." />
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-val c-coral">1.54&times;</div>
+        <div class="kpi-label"><strong>DeepSeek-V4.1-Flash</strong> (748B, 64 GPUs) 32K LoRA speedup, &minus;5.4 GiB/GPU, matching Full NLL</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val c-green">1.47&times;</div>
+        <div class="kpi-label"><strong>Gemma-4-E4B</strong> 3-epoch Search SFT speedup with exact gradient equivalence (1.37&times; on Code)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val c-blue">94.3%</div>
+        <div class="kpi-label">Post-tool truncation KL removed on DeepSeek-V4.1-Flash by replaying just <strong>one window</strong> (B128)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val c-green">15%</div>
+        <div class="kpi-label">Marginal cost per extra read-only pass in <strong>looped Gemma-4</strong> relative to full training</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ABSTRACT -->
+  <section id="abstract">
+    <div class="sec-head">
+      <div class="sec-kicker">Core Idea</div>
+      <h2>Reading Full Context Does Not Require Updating Every Position</h2>
+    </div>
+    <div class="abstract-card">
+      <p>
+        In multi-turn agent post-training, short assistant actions alternate with lengthy tool observations. Only <strong>8.9%–14.7%</strong> of tokens contribute directly to the loss in our search and coding corpora, yet later predictions still depend on evidence buried anywhere in the preceding pages. Standard causal Transformers rebuild keys and values at every layer, forcing every unsupervised observation to be updated all the way through the stack.
+      </p>
+      <div class="pull-quote">
+        “How much context a model reads need not determine how much context it updates.”
+      </div>
+      <p>
+        In <strong>Shared-KV Transformers</strong> (such as Gemma-4 and DeepSeek-V4.1-Flash), lower <em>producer</em> layers compute keys and values reused by upper <em>reader</em> layers. <strong>LossSlice</strong> traces dependencies backward from supervised positions to update only the reader rows needed by the loss, distributes active rows evenly across context-parallel GPUs via a differentiable All-to-All, and bounds local-writeback replay when sliding windows span thousands of positions.
+      </p>
+    </div>
+  </section>
+
+  <!-- INTERACTIVE PLAYGROUND -->
+  <section id="playground">
+    <div class="sec-head">
+      <div class="sec-kicker">Interactive Demo</div>
+      <h2>Explore Layer-wise Token Dependencies &amp; Bounded Replay</h2>
+      <p class="sec-desc">
+        Toggle architecture, supervision layout, and execution mode—or <strong>click any token number</strong> along the top row to place your own supervised actions. The grid runs LossSlice's exact backward dependency planner live.
+      </p>
+    </div>
+
+    <div class="panel">
+      <div class="controls">
+        <div class="ctrl-group">
+          <label>Architecture</label>
+          <div class="seg" id="arch-btns">
+            <button data-arch="class1" class="active">Class I (Gemma-4, w=0)</button>
+            <button data-arch="class2">Class II (DeepSeek-V4.1, w=1)</button>
+            <button data-arch="standard">Standard Transformer</button>
+          </div>
+        </div>
+        <div class="ctrl-group">
+          <label>Supervision Layout</label>
+          <div class="seg" id="preset-btns">
+            <button data-preset="multiturn" class="active">Multi-Turn Agent</button>
+            <button data-preset="singleturn">Single-Turn (End)</button>
+            <button data-preset="sparse3">3-Turn Search</button>
+          </div>
+        </div>
+        <div class="ctrl-group">
+          <label>Execution Mode</label>
+          <div class="seg" id="mode-btns">
+            <button data-mode="full">Full</button>
+            <button data-mode="tight">Tight Span</button>
+            <button data-mode="exact" class="active">Exact</button>
+            <button data-mode="replay">Bounded Replay</button>
+          </div>
+          <div class="slider-wrap" id="replay-ctrl" style="display:none;">
+            <span style="font-size:0.78rem;color:var(--muted);font-weight:600;">Budget B:</span>
+            <input type="range" id="budget-slider" min="0" max="4" value="1" />
+            <span class="slider-badge" id="budget-val">B = 1</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-stage">
+        <div class="matrix" id="dep-matrix"></div>
+      </div>
+
+      <div class="legend-row">
+        <div class="legend">
+          <span class="leg-item"><span class="swatch" style="background:var(--green);border-color:#3f7c59;"></span>Supervised</span>
+          <span class="leg-item"><span class="swatch" style="background:var(--coral-soft);border-color:#dfa69b;"></span>Local context</span>
+          <span class="leg-item"><span class="swatch" style="background:repeating-linear-gradient(-45deg,#fff7f6,#fff7f6 3px,#e4968b 3px,#e4968b 5px);border-color:var(--coral);"></span>Omitted by bound</span>
+          <span class="leg-item"><span class="swatch" style="background:var(--unused);"></span>Skipped</span>
+          <span class="leg-item"><span class="swatch" style="background:var(--blue-fill);border-color:#9dc0e0;"></span>Shared Producer KV</span>
+        </div>
+      </div>
+
+      <div class="demo-stats">
+        <div class="stat-box">
+          <div class="k">Supervised Tokens</div>
+          <div class="v" id="stat-sup">—</div>
+        </div>
+        <div class="stat-box">
+          <div class="k">Active Reader Cells</div>
+          <div class="v" id="stat-active">—</div>
+        </div>
+        <div class="stat-box">
+          <div class="k">Tight Span Retention</div>
+          <div class="v" id="stat-tight">—</div>
+        </div>
+        <div class="stat-box">
+          <div class="k">Gradient Equivalence</div>
+          <div class="v" id="stat-equiv">—</div>
+        </div>
+      </div>
+
+      <div class="demo-note" id="demo-note"></div>
+    </div>
+  </section>
+
+  <!-- ANALYSIS: WHY ONE WINDOW SUFFICES -->
+  <section id="analysis">
+    <div class="sec-head">
+      <div class="sec-kicker">Mechanism Analysis</div>
+      <h2>Why Replaying One Window Suffices in Local-Writeback Readers</h2>
+      <p class="sec-desc">
+        In DeepSeek-V4.1-Flash, 20 reader layers with window size 128 can theoretically propagate local dependencies across 2,540 positions—causing exact slicing to retain 79.3% of reader updates. Yet gradient sensitivity through local writeback decays sharply past one window while shared-KV sensitivity persists.
+      </p>
+    </div>
+
+    <div class="two-col">
+      <!-- Left: Path Gradient Decay SVG -->
+      <div class="panel">
+        <div class="chart-title">Gradient Reach: Shared KV vs. Local Writeback</div>
+        <div class="chart-sub">Share of squared gradient norm beyond 1 window (128 tokens) at first post-tool action</div>
+        <svg viewBox="0 0 460 225" width="100%" aria-label="Gradient decay comparison">
+          <defs>
+            <linearGradient id="gBlue" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#4E82B4" stop-opacity="0.24" />
+              <stop offset="100%" stop-color="#4E82B4" stop-opacity="0.02" />
+            </linearGradient>
+            <linearGradient id="gCoral" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#C65546" stop-opacity="0.24" />
+              <stop offset="100%" stop-color="#C65546" stop-opacity="0.02" />
+            </linearGradient>
+          </defs>
+          <!-- Grid -->
+          <g stroke="#e5ebf3" stroke-width="1">
+            <line x1="48" y1="26" x2="438" y2="26" />
+            <line x1="48" y1="74" x2="438" y2="74" />
+            <line x1="48" y1="122" x2="438" y2="122" />
+            <line x1="48" y1="170" x2="438" y2="170" />
+          </g>
+          <!-- 1-window vertical marker -->
+          <line x1="146" y1="22" x2="146" y2="174" stroke="#c65546" stroke-dasharray="4 4" stroke-width="1.5" />
+          <text x="152" y="34" font-size="11" font-weight="600" fill="#c65546">1 window (128 tok)</text>
+
+          <!-- All paths (Shared KV + Local) -->
+          <path d="M48,38 C85,68 115,96 146,112 C210,132 300,141 438,147 L438,170 L48,170 Z" fill="url(#gBlue)" />
+          <path d="M48,38 C85,68 115,96 146,112 C210,132 300,141 438,147" fill="none" stroke="#4E82B4" stroke-width="2.8" stroke-linecap="round" />
+
+          <!-- Local writeback only -->
+          <path d="M48,46 C82,92 115,146 146,161 C210,168 300,169 438,170 L438,170 L48,170 Z" fill="url(#gCoral)" />
+          <path d="M48,46 C82,92 115,146 146,161 C210,168 300,169 438,170" fill="none" stroke="#C65546" stroke-width="2.8" stroke-linecap="round" />
+
+          <!-- Callouts -->
+          <circle cx="310" cy="142" r="4" fill="#4E82B4" />
+          <text x="234" y="130" font-size="11" font-weight="600" fill="#2d5983">All paths (Shared KV): 14.4% &gt;128</text>
+          <circle cx="310" cy="169" r="4" fill="#C65546" />
+          <text x="234" y="162" font-size="11" font-weight="600" fill="#a83e31">Local writeback only: 0.83% &gt;128</text>
+
+          <!-- Axes -->
+          <line x1="48" y1="170" x2="438" y2="170" stroke="#94a3b8" stroke-width="1.2" />
+          <text x="48" y="190" font-size="10.5" fill="#64748b">1</text>
+          <text x="136" y="190" font-size="10.5" fill="#64748b">128</text>
+          <text x="244" y="190" font-size="10.5" fill="#64748b">512</text>
+          <text x="414" y="190" font-size="10.5" fill="#64748b">1024</text>
+          <text x="200" y="212" font-size="11" font-weight="600" fill="#475569">Distance before action (tokens)</text>
+        </svg>
+      </div>
+
+      <!-- Right: Interactive Replay Budget Inspector -->
+      <div class="panel">
+        <div class="chart-title">DeepSeek-V4.1-Flash Replay Budget Tradeoff (32K, 64 GPUs)</div>
+        <div class="chart-sub">Click a budget to compare active work, speedup, and post-tool fidelity</div>
+
+        <div class="budget-pills" id="ds-budget-pills">
+          <button data-b="b0">B0</button>
+          <button data-b="b128" class="active">B128 (1 Window)</button>
+          <button data-b="b256">B256</button>
+          <button data-b="exact">Exact</button>
+          <button data-b="full">Full</button>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-meta"><span>Retained Reader Rows &amp; Cross-Node EP Dispatch</span><span id="ds-rows">26.2%</span></div>
+          <div class="bar-track"><div class="bar-fill" id="ds-rows-bar" style="width:26.2%;background:var(--coral);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-meta"><span>Step Speedup vs. Full (9.89 s/step)</span><span id="ds-spd">1.54&times; (6.40 s)</span></div>
+          <div class="bar-track"><div class="bar-fill" id="ds-spd-bar" style="width:91%;background:var(--green);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-meta"><span>Post-Tool Truncation KL Removed (vs. B0)</span><span id="ds-kl">94.3%</span></div>
+          <div class="bar-track"><div class="bar-fill" id="ds-kl-bar" style="width:94.3%;background:var(--blue);"></div></div>
+        </div>
+
+        <div class="demo-note" id="ds-note" style="margin-top:16px;"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- RESULTS TABS -->
+  <section id="results">
+    <div class="sec-head">
+      <div class="sec-kicker">Empirical Results</div>
+      <h2>End-to-End SFT, Online GRPO, Scaling to 128K &amp; Looped Depth</h2>
+    </div>
+
+    <div class="panel">
+      <div class="tabs" id="res-tabs">
+        <button data-tab="ds41" class="active">DeepSeek-V4.1-Flash (64 GPUs)</button>
+        <button data-tab="gemma">Gemma-4-E4B (SFT &amp; GRPO)</button>
+        <button data-tab="scaling">30B–106B Scaling @ 128K</button>
+        <button data-tab="loops">Looped Transformers (15%)</button>
+      </div>
+
+      <!-- Tab 1: DS41 -->
+      <div class="tab-pane active" id="tab-ds41">
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Method</th>
+                <th class="num">s / step &darr;</th>
+                <th class="num">Speedup &uarr;</th>
+                <th class="num">Reader Rows &darr;</th>
+                <th class="num">Peak HBM (GiB) &darr;</th>
+                <th class="num">Held-out NLL &darr;</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Full</td><td class="num">9.89</td><td class="num">1.00&times;</td><td class="num">100.0%</td><td class="num">71.4</td><td class="num">0.6380</td></tr>
+              <tr><td>Tight Span</td><td class="num">9.88</td><td class="num">1.00&times;</td><td class="num">98.1%</td><td class="num">71.6</td><td class="num">0.6380</td></tr>
+              <tr><td>Exact</td><td class="num">9.02</td><td class="num">1.10&times;</td><td class="num">79.3%</td><td class="num">71.6</td><td class="num">0.6379</td></tr>
+              <tr><td>B0</td><td class="num">5.86</td><td class="num">1.69&times;</td><td class="num">15.1%</td><td class="num">66.1</td><td class="num">0.6386</td></tr>
+              <tr class="hi-coral"><td><strong>B128 (1 Window)</strong></td><td class="num"><strong>6.40</strong></td><td class="num"><strong>1.54&times;</strong></td><td class="num"><strong>26.2%</strong></td><td class="num"><strong>66.0</strong></td><td class="num"><strong>0.6380</strong></td></tr>
+              <tr><td>B256</td><td class="num">6.92</td><td class="num">1.43&times;</td><td class="num">35.7%</td><td class="num">66.2</td><td class="num">0.6381</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="tab-takeaway">
+          48 paired steady OpenResearcher LoRA updates (CP16, EP32, 64 GPUs). Across 15 runs from 8K to 96K, B128 beats Full on <strong>110/110 paired steps</strong> (<strong>1.21&times;–1.72&times;</strong> per run) and cuts upper-layer cross-node expert dispatch by <strong>73.8%</strong>.
+        </p>
+      </div>
+
+      <!-- Tab 2: Gemma -->
+      <div class="tab-pane" id="tab-gemma">
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Task (3-Epoch SFT, 8 GPUs)</th>
+                <th>Method</th>
+                <th class="num">Hours &darr;</th>
+                <th class="num">Speedup &uarr;</th>
+                <th class="num">Val NLL &darr;</th>
+                <th class="num">Task Score &uarr;</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Search (BrowseComp-Plus)</td><td>Full</td><td class="num">17.29</td><td class="num">1.00&times;</td><td class="num">0.659</td><td class="num">19.28%</td></tr>
+              <tr><td>Search (BrowseComp-Plus)</td><td>Tight Span</td><td class="num">16.91</td><td class="num">1.02&times;</td><td class="num">0.658</td><td class="num">19.04%</td></tr>
+              <tr class="hi-green"><td><strong>Search (BrowseComp-Plus)</strong></td><td><strong>LossSlice (Exact)</strong></td><td class="num"><strong>11.76</strong></td><td class="num"><strong>1.47&times;</strong></td><td class="num"><strong>0.656</strong></td><td class="num"><strong>19.28%</strong></td></tr>
+              <tr><td>Code (SWE-bench Verified)</td><td>Full</td><td class="num">18.67</td><td class="num">1.00&times;</td><td class="num">0.512</td><td class="num">7.00%</td></tr>
+              <tr><td>Code (SWE-bench Verified)</td><td>Tight Span</td><td class="num">18.30</td><td class="num">1.02&times;</td><td class="num">0.512</td><td class="num">9.60%</td></tr>
+              <tr class="hi-green"><td><strong>Code (SWE-bench Verified)</strong></td><td><strong>LossSlice (Exact)</strong></td><td class="num"><strong>13.64</strong></td><td class="num"><strong>1.37&times;</strong></td><td class="num"><strong>0.512</strong></td><td class="num"><strong>9.60%</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="tab-takeaway">
+          Tight Span retains 96.7% of reader positions on the busiest data-parallel GPU; LossSlice brings that maximum down to 16.4% on Search (saving 5.15 hours) and 27.0% on Code (saving 4.67 hours). In <strong>veRL + SGLang Online GRPO</strong> (64 steps), LossSlice accelerates policy updates by <strong>1.20&times;</strong> and reaches 18.67% on BrowseComp-Plus.
+        </p>
+      </div>
+
+      <!-- Tab 3: Scaling -->
+      <div class="tab-pane" id="tab-scaling">
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Backbone</th>
+                <th>Task</th>
+                <th class="num">CP</th>
+                <th class="num">Context</th>
+                <th class="num">Class I Exact &uarr;</th>
+                <th class="num">Class II Exact &uarr;</th>
+                <th class="num">Class II B128 &uarr;</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Qwen3-30B-A3B</td><td>Code</td><td class="num">8</td><td class="num">32K / 64K</td><td class="num"><strong>1.42&times; / 1.51&times;</strong></td><td class="num">1.02&times; / 1.15&times;</td><td class="num"><strong>1.29&times; / 1.45&times;</strong></td></tr>
+              <tr><td>Qwen3-30B-A3B</td><td>Search</td><td class="num">8</td><td class="num">32K / 64K</td><td class="num"><strong>1.41&times; / 1.53&times;</strong></td><td class="num">0.99&times; / 0.96&times;</td><td class="num"><strong>1.37&times; / 1.43&times;</strong></td></tr>
+              <tr><td>Qwen3-32B (Dense)</td><td>Code</td><td class="num">8</td><td class="num">32K / 64K</td><td class="num"><strong>1.28&times; / 1.45&times;</strong></td><td class="num">1.00&times; / 1.08&times;</td><td class="num"><strong>1.25&times; / 1.39&times;</strong></td></tr>
+              <tr><td>Qwen3-32B (Dense)</td><td>Code</td><td class="num">16</td><td class="num">64K / 128K</td><td class="num"><strong>1.30&times; / 1.48&times;</strong></td><td class="num">1.06&times; / 1.35&times;</td><td class="num"><strong>1.32&times; / 1.56&times;</strong></td></tr>
+              <tr><td>GLM-4.5-Air (106B)</td><td>Code</td><td class="num">8</td><td class="num">32K / 64K</td><td class="num"><strong>1.23&times; / 1.33&times;</strong></td><td class="num">1.00&times; / 1.04&times;</td><td class="num"><strong>1.14&times; / 1.26&times;</strong></td></tr>
+              <tr class="hi-green"><td><strong>GLM-4.5-Air (106B)</strong></td><td><strong>Search</strong></td><td class="num"><strong>8</strong></td><td class="num"><strong>64K / 128K</strong></td><td class="num"><strong>1.38&times; / 1.56&times;</strong></td><td class="num">0.97&times; / 0.94&times;</td><td class="num"><strong>1.30&times; / 1.45&times;</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="tab-takeaway">
+          Class I speedups rise with context length in every pair, reaching <strong>1.56&times;</strong> on 106B Search at 128K. Boundary All-to-All rebalancing reduces Class I step time by <strong>1.1%–7.6%</strong> across all 12 settings when rank skew reaches up to 4.65&times;.
+        </p>
+      </div>
+
+      <!-- Tab 4: Loops -->
+      <div class="tab-pane" id="tab-loops">
+        <p style="margin-top:0;color:var(--muted);font-size:0.92rem;">
+          Marginal training step cost per extra weight-tied pass (measured as half the increase from 1 to 3 passes, expressed relative to Full training):
+        </p>
+        <div class="loop-grid">
+          <div class="loop-card">
+            <h4>Gemma-4-E4B (Search, 32K)</h4>
+            <div class="bar-row">
+              <div class="bar-meta"><span>Extra Producer pass</span><span>99% of Full</span></div>
+              <div class="bar-track"><div class="bar-fill" style="width:99%;background:var(--blue);"></div></div>
+            </div>
+            <div class="bar-row" style="margin-bottom:0;">
+              <div class="bar-meta"><span><strong>Extra Read-Only Reader pass</strong></span><span style="color:var(--green);">15% of Full (1.23 s)</span></div>
+              <div class="bar-track"><div class="bar-fill" style="width:15%;background:var(--green);"></div></div>
+            </div>
+          </div>
+          <div class="loop-card">
+            <h4>Controlled Qwen3-30B-A3B (Search, 64K)</h4>
+            <div class="bar-row">
+              <div class="bar-meta"><span>Extra Read-Only Reader pass</span><span style="color:var(--green);">33% of Full</span></div>
+              <div class="bar-track"><div class="bar-fill" style="width:33%;background:var(--green);"></div></div>
+            </div>
+            <div class="bar-row">
+              <div class="bar-meta"><span>Extra Writeback pass (Exact)</span><span style="color:var(--coral);">135% (12.95 s &gt; 9.58 s)</span></div>
+              <div class="bar-track"><div class="bar-fill" style="width:100%;background:var(--coral);"></div></div>
+            </div>
+            <div class="bar-row" style="margin-bottom:0;">
+              <div class="bar-meta"><span><strong>Extra Writeback pass (B128)</strong></span><span style="color:var(--blue);">49% of Full (4.68 s)</span></div>
+              <div class="bar-track"><div class="bar-fill" style="width:49%;background:var(--blue);"></div></div>
+            </div>
+          </div>
+        </div>
+        <p class="tab-takeaway">
+          Tripling Gemma's read-only reader passes increases LossSlice's speedup over Tight Span from <strong>1.47&times;</strong> to <strong>2.23&times;</strong>, whereas tripling producer passes drops it to 1.18&times;. Repeating read-only layers lets looped Transformers scale depth at low training cost under sparse supervision.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- CITATION -->
+  <section id="citation">
+    <div class="sec-head">
+      <div class="sec-kicker">Reference</div>
+      <h2>Citation</h2>
+    </div>
+    <div class="bib-box">
+      <button class="copy-btn" id="copy-bib">Copy BibTeX</button>
+<pre id="bib-text" style="margin:0;">@misc{lossslice2026,
+  title={LossSlice: Decoupling Context Access from Token Updates in Shared-KV Transformers},
+  year={2026}
+}</pre>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    LossSlice &middot; Shared-KV Sparse Post-Training &middot; <a href="https://github.com/ACEEE-1222/LossSlice" target="_blank" rel="noopener">GitHub Repository</a>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const N = 16;
+  const DEPTH = 3; // 3 reader layers (d=3..1) + Output (d=0)
+
+  const PRESETS = {
+    multiturn: [3, 4, 13, 14, 15],
+    singleturn: [11, 12, 13, 14, 15],
+    sparse3: [2, 8, 14, 15],
+  };
+
+  let state = {
+    arch: "class1",
+    mode: "exact",
+    budget: 1,
+    targets: new Set(PRESETS.multiturn),
+  };
+
+  function prevRows(rows, radius) {
+    if (radius === 0) return new Set(rows);
+    const out = new Set();
+    for (const r of rows) {
+      const start = Math.max(0, r - radius);
+      for (let i = start; i <= r; i++) out.add(i);
+    }
+    return out;
+  }
+
+  function computePlan(targetsArr, arch, mode, budget) {
+    const radii = arch === "class2" ? [1, 1, 1] : arch === "class1" ? [0, 0, 0] : [N, N, N];
+    if (arch === "standard" || mode === "full") {
+      const all = new Set([...Array(N).keys()]);
+      return {
+        layers: [all, all, all, all],
+        exactLayers: [all, all, all, all],
+      };
+    }
+
+    let outRows = new Set(targetsArr);
+    if (mode === "tight" && targetsArr.length > 0) {
+      const lo = Math.min(...targetsArr);
+      const hi = Math.max(...targetsArr);
+      outRows = new Set();
+      for (let i = lo; i <= hi; i++) outRows.add(i);
+    }
+
+    // Exact closure for comparison / omitted-by-bound markers
+    const exactRev = [new Set(targetsArr)];
+    for (let k = radii.length - 1; k >= 0; k--) {
+      exactRev.push(prevRows(exactRev[exactRev.length - 1], radii[k]));
+    }
+    const exactLayers = exactRev.reverse();
+
+    const admitted = mode === "replay" ? prevRows(targetsArr, budget) : null;
+    const rev = [outRows];
+    for (let k = radii.length - 1; k >= 0; k--) {
+      let cur = prevRows(rev[rev.length - 1], radii[k]);
+      if (admitted) cur = new Set([...cur].filter(x => admitted.has(x)));
+      rev.push(cur);
+    }
+    return { layers: rev.reverse(), exactLayers };
+  }
+
+  function renderDemo() {
+    const targetsArr = [...state.targets].sort((a, b) => a - b);
+    const effectiveMode = state.arch === "standard" ? "full" : state.mode;
+    const replayAllowed = state.arch === "class2";
+
+    document.querySelectorAll("#mode-btns button").forEach(btn => {
+      const m = btn.dataset.mode;
+      btn.disabled = (state.arch === "standard" && m !== "full") || (m === "replay" && !replayAllowed);
+      btn.classList.toggle("active", m === effectiveMode);
+    });
+    document.getElementById("replay-ctrl").style.display =
+      (replayAllowed && effectiveMode === "replay") ? "flex" : "none";
+    document.getElementById("budget-val").textContent = `B = ${state.budget}`;
+
+    const { layers, exactLayers } = computePlan(targetsArr, state.arch, effectiveMode, state.budget);
+    const tightPlan = computePlan(targetsArr, state.arch === "standard" ? "class1" : state.arch, "tight", 0);
+
+    const matrix = document.getElementById("dep-matrix");
+    matrix.innerHTML = "";
+
+    // Header row
+    const corner = document.createElement("div");
+    corner.className = "row-lbl";
+    corner.textContent = "Token";
+    matrix.appendChild(corner);
+
+    for (let i = 0; i < N; i++) {
+      const h = document.createElement("div");
+      h.className = "tok-hdr" + (state.targets.has(i) ? " is-sup" : "");
+      h.textContent = i;
+      h.title = "Click to toggle supervision at token " + i;
+      h.addEventListener("click", () => {
+        if (state.targets.has(i) && state.targets.size > 1) state.targets.delete(i);
+        else state.targets.add(i);
+        document.querySelectorAll("#preset-btns button").forEach(b => b.classList.remove("active"));
+        renderDemo();
+      });
+      matrix.appendChild(h);
+    }
+
+    // Display rows from Output (index 3) down to Input (index 0)
+    const rowNames = ["Output", "d = 1", "d = 2", "Input (d=3)"];
+    let activeCells = 0;
+    let tightCells = 0;
+
+    for (let r = 0; r < 4; r++) {
+      const layerIdx = 3 - r;
+      const lbl = document.createElement("div");
+      lbl.className = "row-lbl";
+      lbl.textContent = rowNames[r];
+      matrix.appendChild(lbl);
+
+      const cur = layers[layerIdx];
+      const ex = exactLayers[layerIdx];
+      const tg = tightPlan.layers[layerIdx];
+      if (layerIdx < 3) {
+        activeCells += cur.size;
+        tightCells += tg.size;
+      }
+
+      for (let i = 0; i < N; i++) {
+        const cell = document.createElement("div");
+        cell.className = "cell";
+        if (state.arch === "standard") {
+          cell.classList.add(state.targets.has(i) ? "sup" : "full-std");
+        } else if (cur.has(i)) {
+          cell.classList.add(state.targets.has(i) ? "sup" : "local");
+        } else if (effectiveMode === "replay" && ex.has(i)) {
+          cell.classList.add("omitted");
+        }
+        matrix.appendChild(cell);
+      }
+    }
+
+    // Shared KV bar
+    const sep = document.createElement("div");
+    sep.className = "kv-sep";
+    matrix.appendChild(sep);
+
+    const kvLbl = document.createElement("div");
+    kvLbl.className = "row-lbl";
+    kvLbl.textContent = state.arch === "standard" ? "No KV Share" : "Shared KV";
+    matrix.appendChild(kvLbl);
+
+    for (let i = 0; i < N; i++) {
+      const kv = document.createElement("div");
+      kv.className = "kv-cell" + (state.arch === "standard" ? " std-off" : "");
+      matrix.appendChild(kv);
+    }
+
+    // Stats
+    const totalReaderCells = N * DEPTH;
+    const activePct = ((activeCells / totalReaderCells) * 100).toFixed(1);
+    const tightPct = ((tightCells / totalReaderCells) * 100).toFixed(1);
+    document.getElementById("stat-sup").textContent = `${targetsArr.length}/${N} (${((targetsArr.length / N) * 100).toFixed(1)}%)`;
+    document.getElementById("stat-active").textContent = `${activeCells}/${totalReaderCells} (${activePct}%)`;
+    document.getElementById("stat-tight").textContent = state.arch === "standard" ? "N/A" : `${tightPct}%`;
+    document.getElementById("stat-equiv").textContent =
+      (effectiveMode === "replay" && state.budget < DEPTH) ? "Bounded approx." : "Exact (FP32)";
+
+    // Explanation note
+    const note = document.getElementById("demo-note");
+    if (state.arch === "standard") {
+      note.innerHTML = "<strong>Standard Transformer:</strong> Every layer builds new KV from the previous layer's hidden states, so unsupervised tool positions must be updated throughout the network.";
+    } else if (state.arch === "class1" && effectiveMode === "exact") {
+      note.innerHTML = `<strong>Class I Exact (Gemma-4):</strong> Because upper readers attend solely to Producer KV (<code>w = 0</code>), LossSlice executes only the <strong>${targetsArr.length}</strong> supervised columns (${activePct}%) regardless of how fragmented the gaps are—preserving exact gradients.`;
+    } else if (effectiveMode === "tight") {
+      note.innerHTML = `<strong>Tight Span Limitation:</strong> Trimming only the leading and trailing unsupervised regions still traps every internal tool gap inside the contiguous span, retaining <strong>${tightPct}%</strong> of reader cells.`;
+    } else if (state.arch === "class2" && effectiveMode === "exact") {
+      note.innerHTML = `<strong>Class II Exact (DeepSeek-V4.1):</strong> Local sliding windows expand backward by <code>w</code> each layer, pulling nearby gap tokens into triangular dependency cones (${activePct}% active). Switch to <strong>Bounded Replay</strong> to cap cone width.`;
+    } else if (state.arch === "class2" && effectiveMode === "replay") {
+      note.innerHTML = `<strong>Bounded Replay (B = ${state.budget}):</strong> Caps reconstructed local history to at most <strong>${state.budget}</strong> predecessor(s) per span while preserving full Shared-KV context. Striped coral cells show distant local history omitted by the bound.`;
+    } else {
+      note.innerHTML = "<strong>Full Execution:</strong> Updates all 16 positions across all reader layers (100% active), even though only a sparse subset contributes to the loss.";
+    }
+  }
+
+  document.querySelectorAll("#arch-btns button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#arch-btns button").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.arch = btn.dataset.arch;
+      if (state.arch === "class1" && state.mode === "replay") state.mode = "exact";
+      renderDemo();
+    });
+  });
+
+  document.querySelectorAll("#preset-btns button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#preset-btns button").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.targets = new Set(PRESETS[btn.dataset.preset]);
+      renderDemo();
+    });
+  });
+
+  document.querySelectorAll("#mode-btns button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      if (btn.disabled) return;
+      state.mode = btn.dataset.mode;
+      renderDemo();
+    });
+  });
+
+  document.getElementById("budget-slider").addEventListener("input", e => {
+    state.budget = Number(e.target.value);
+    renderDemo();
+  });
+
+  // DeepSeek Replay Budget Explorer
+  const DS_DATA = {
+    b0:   { rows: 15.1, spd: "1.69× (5.86 s)", spdBar: 100, kl: 0.0,  note: "<strong>B0 (No Replay):</strong> Maximum speedup (1.69×, 66.1 GiB), but omits direct local neighbors right after a tool return (validation NLL 0.6386)." },
+    b128: { rows: 26.2, spd: "1.54× (6.40 s)", spdBar: 91,  kl: 94.3, note: "<strong>B128 (Sweet Spot):</strong> Restores all 127 direct SWA neighbors—removing <strong>94.3%</strong> of post-tool truncation KL, matching Full validation NLL (<strong>0.6380</strong>), saving <strong>5.4 GiB/GPU</strong>, and retaining 82.7% of B0's time savings." },
+    b256: { rows: 35.7, spd: "1.43× (6.92 s)", spdBar: 85,  kl: 96.9, note: "<strong>B256 (Two Windows):</strong> Adds another 0.52 s/step (+9.5% reader rows) for only +2.6% incremental post-tool KL reduction." },
+    exact:{ rows: 79.3, spd: "1.10× (9.02 s)", spdBar: 65,  kl: 100,  note: "<strong>Exact Slicing:</strong> Preserves every local dependency across 20 SWA layers (2,540-token reach), retaining 79.3% of reader rows and yielding 1.10×." },
+    full: { rows: 100,  spd: "1.00× (9.89 s)", spdBar: 59,  kl: 100,  note: "<strong>Full Training:</strong> Executes dense reader layers across all 32K positions (71.4 GiB/GPU, validation NLL 0.6380)." },
+  };
+
+  function renderDS(key) {
+    const d = DS_DATA[key];
+    document.getElementById("ds-rows").textContent = d.rows.toFixed(1) + "%";
+    document.getElementById("ds-rows-bar").style.width = d.rows + "%";
+    document.getElementById("ds-spd").textContent = d.spd;
+    document.getElementById("ds-spd-bar").style.width = d.spdBar + "%";
+    document.getElementById("ds-kl").textContent = d.kl.toFixed(1) + "%";
+    document.getElementById("ds-kl-bar").style.width = d.kl + "%";
+    document.getElementById("ds-note").innerHTML = d.note;
+  }
+
+  document.querySelectorAll("#ds-budget-pills button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#ds-budget-pills button").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      renderDS(btn.dataset.b);
+    });
+  });
+
+  // Result Tabs
+  document.querySelectorAll("#res-tabs button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#res-tabs button").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+      document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+    });
+  });
+
+  // Copy BibTeX
+  document.getElementById("copy-bib").addEventListener("click", async () => {
+    const txt = document.getElementById("bib-text").textContent;
+    const btn = document.getElementById("copy-bib");
+    try {
+      await navigator.clipboard.writeText(txt);
+      btn.textContent = "Copied!";
+      setTimeout(() => { btn.textContent = "Copy BibTeX"; }, 1600);
+    } catch {
+      btn.textContent = "Select & Copy";
+    }
+  });
+
+  renderDemo();
+  renderDS("b128");
+})();
+</script>
+</body>
+</html>
