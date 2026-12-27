@@ -6,15 +6,9 @@
 
 <p><strong>Decoupling Context Access from Token Updates in Shared-KV Transformers</strong></p>
 
-<!-- Uncomment when arXiv and Project Page go live:
-[![Paper](https://img.shields.io/badge/Paper-arXiv-b31b1b?style=flat-square)](https://arxiv.org/abs/XXXX.XXXXX)
-[![Project Page](https://img.shields.io/badge/Project-Page-1f6feb?style=flat-square)](https://aceee-1222.github.io/LossSlice/)
--->
-
-[![Design](https://img.shields.io/badge/Docs-Design%20%26%20Reproduce-4E82B4?style=flat-square)](docs/DESIGN.md)
-[![Models](https://img.shields.io/badge/Models-DeepSeek--V4.1%20%7C%20Gemma--4-52946F?style=flat-square)](#reproducing-experiments)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square)](pyproject.toml)
-[![Status](https://img.shields.io/badge/Repository-Private-223044?style=flat-square)](LICENSE)
+<!-- Replace #citation with https://arxiv.org/abs/XXXX.XXXXX once posted on arXiv -->
+[![Paper](https://img.shields.io/badge/Paper-arXiv-b31b1b.svg)](#citation)
+[![Project Page](https://img.shields.io/badge/Project-Page-1f6feb.svg)](https://aceee-1222.github.io/LossSlice/)
 
 <p>
   <a href="#overview">Overview</a> &bull;
