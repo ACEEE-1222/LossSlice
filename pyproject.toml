@@ -16,7 +16,7 @@ Homepage = "https://github.com/ACEEE-1222/LossSlice"
 [project.optional-dependencies]
 models = ["transformers>=5.16.1,<6"]
 test = ["pytest>=8", "transformers>=5.16.1,<6", "faiss-cpu>=1.9", "ruff>=0.14"]
-retrieval = ["duckdb", "pyarrow", "fastapi", "faiss-cpu", "transformers>=5.16.1,<6", "uvicorn"]
+retrieval = ["accelerate>=1.1", "duckdb", "pyarrow", "fastapi", "faiss-cpu", "transformers>=5.16.1,<6", "uvicorn"]
 verl = ["openai-harmony", "pyarrow", "verl>=0.10,<0.11"]
 
 [tool.setuptools.packages.find]
