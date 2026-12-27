@@ -1,0 +1,21 @@
+task: sft
+model: qwen3_moe
+checkpoint: ${LOSSLICE_ROOT}/models/Qwen3-30B-A3B
+data: ${LOSSLICE_ROOT}/matched_full_turn_text.json.gz
+output: runs/sft_qwen3_30b.jsonl
+families: [hysparse2]
+arms: [full, suffix, unbalanced, balanced]
+replay: [exact]
+device: cuda
+dtype: bfloat16
+cp: 8
+fsdp: true
+ep: 8
+parallel_hook: lossslice.ops.experts:shard_experts
+steps: 20
+group_size: 1
+epochs: 1
+chunk: 128
+max_tokens: 32768
+lr: 0.00001
+seed: 26

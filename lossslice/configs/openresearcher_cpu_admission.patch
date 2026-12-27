@@ -1,0 +1,23 @@
+--- local_search.py
++++ local_search.py
+@@ -2,0 +3 @@
++from contextlib import asynccontextmanager
+@@ -7,0 +9 @@
++from anyio.to_thread import current_default_thread_limiter
+@@ -79,0 +82,13 @@
++@asynccontextmanager
++async def limit_request_workers(app):
++    # Each synchronous request can fan out into BLAS and OpenMP workers.
++    # Queue further requests before starting their embedding and index scans.
++    limiter = current_default_thread_limiter()
++    previous = limiter.total_tokens
++    limiter.total_tokens = 8
++    try:
++        yield
++    finally:
++        limiter.total_tokens = previous
++
++
+@@ -92 +107 @@
+-    app = FastAPI()
++    app = FastAPI(lifespan=limit_request_workers)

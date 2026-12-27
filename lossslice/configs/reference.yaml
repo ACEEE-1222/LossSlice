@@ -1,0 +1,12 @@
+models:
+  hysparse2:
+    reader_sources: [0, 0, 1]
+    writeback_radius: 0
+  deepseek_v41:
+    global_sources: 1
+    sliding_window: 128
+    replay_radii: [128, 256]
+planner:
+  context_ranks: [1, 4, 8]
+  group_sizes: [4, 8, 16]
+  arms: [full, prefix, span, combined]

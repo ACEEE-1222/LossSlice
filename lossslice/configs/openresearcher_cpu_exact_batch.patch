@@ -1,0 +1,124 @@
+--- local_search.py
++++ local_search.py
+@@ -2,0 +3,2 @@
++import asyncio
++from contextlib import asynccontextmanager
+@@ -7,0 +10,2 @@
++from anyio import CapacityLimiter, create_task_group
++from anyio.to_thread import current_default_thread_limiter, run_sync
+@@ -79,0 +84,67 @@
++@asynccontextmanager
++async def limit_request_workers(app):
++    # Each synchronous request can fan out into BLAS and OpenMP workers.
++    # Queue further requests before starting their embedding and index scans.
++    limiter = current_default_thread_limiter()
++    previous = limiter.total_tokens
++    limiter.total_tokens = 8
++    try:
++        yield
++    finally:
++        limiter.total_tokens = previous
++
++
++class ExactSearchBatches:
++    """Coalesce requests against the same exhaustive float32 index."""
++
++    def __init__(self, index, threads, width=8, window_seconds=0.25):
++        self.index = index
++        self.threads = threads
++        self.width = width
++        self.window_seconds = window_seconds
++        self.pending = asyncio.Queue()
++        self.search_worker = CapacityLimiter(1)
++
++    async def search(self, vector, topn):
++        response = asyncio.get_running_loop().create_future()
++        self.pending.put_nowait((vector, topn, response))
++        return await response
++
++    def scan(self, queries, topn):
++        faiss.omp_set_num_threads(self.threads)
++        _, positions = self.index.search(queries, topn)
++        return positions
++
++    async def run(self):
++        loop = asyncio.get_running_loop()
++        while True:
++            group = [await self.pending.get()]
++            deadline = loop.time() + self.window_seconds
++            while len(group) < self.width:
++                try:
++                    group.append(self.pending.get_nowait())
++                    continue
++                except asyncio.QueueEmpty:
++                    pass
++                remaining = deadline - loop.time()
++                if remaining <= 0:
++                    break
++                try:
++                    group.append(await asyncio.wait_for(self.pending.get(), remaining))
++                except asyncio.TimeoutError:
++                    break
++
++            queries = np.ascontiguousarray(np.concatenate([row[0] for row in group], axis=0))
++            topn = max(row[1] for row in group)
++            try:
++                positions = await run_sync(self.scan, queries, topn, limiter=self.search_worker)
++            except Exception as error:
++                for _, _, response in group:
++                    if not response.done():
++                        response.set_exception(error)
++                continue
++            for result, (_, count, response) in zip(positions, group, strict=True):
++                if not response.done():
++                    response.set_result(result[:count])
++
++
+@@ -92 +163,15 @@
+-    app = FastAPI()
++    batcher = ExactSearchBatches(index, args.threads, width=16)
++    # The FlatIP BLAS path preserves exhaustive scoring and shares index reads
++    # across consecutive query vectors. A singleton retains the direct path.
++    faiss.cvar.distance_compute_blas_threshold = 2
++
++    @asynccontextmanager
++    async def serve_lifespan(app):
++        async with limit_request_workers(app), create_task_group() as tasks:
++            tasks.start_soon(batcher.run)
++            try:
++                yield
++            finally:
++                tasks.cancel_scope.cancel()
++
++    app = FastAPI(lifespan=serve_lifespan)
+@@ -95,6 +180,6 @@
+-    def ready():
+-        return {"ready":True,"vectors":index.ntotal,"encoder_dtype":str(dtype)}
+-
+-    @app.post("/search")
+-    def search(req: Search):
+-        encoded = tok(QUERY_PREFIX + req.query, padding=True, truncation=True,
++    async def ready():
++        return {"ready":True,"vectors":index.ntotal,"encoder_dtype":str(dtype),
++                "exact_search_batch_width":batcher.width}
++
++    def encode(query):
++        encoded = tok(QUERY_PREFIX + query, padding=True, truncation=True,
+@@ -104,3 +189,4 @@
+-            normalized = torch.nn.functional.normalize(hidden, dim=-1).float().cpu().numpy()
+-        _, positions = index.search(normalized, req.topn)
+-        retrieved = [ids[i] for i in positions[0] if i >= 0]
++            return torch.nn.functional.normalize(hidden, dim=-1).float().cpu().numpy()
++
++    def lookup_documents(query, positions):
++        retrieved = [ids[i] for i in positions if i >= 0]
+@@ -118 +204 @@
+-                output.append({"url":url,"title":title,"summary":excerpt(req.query,body)})
++                output.append({"url":url,"title":title,"summary":excerpt(query,body)})
+@@ -119,0 +206,6 @@
++
++    @app.post("/search")
++    async def search(req: Search):
++        query = await run_sync(encode, req.query)
++        positions = await batcher.search(query, req.topn)
++        return await run_sync(lookup_documents, req.query, positions)

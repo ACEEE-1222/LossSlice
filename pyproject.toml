@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lossslice"
+version = "0.1.0"
+description = "Sparse post-training for Transformers with shared key-value states"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "torch>=2.6", "PyYAML>=6", "safetensors>=0.4"]
+
+[project.urls]
+Homepage = "https://github.com/ACEEE-1222/LossSlice"
+
+[project.optional-dependencies]
+models = ["transformers>=5.16.1,<6"]
+test = ["pytest>=8", "transformers>=5.16.1,<6", "faiss-cpu>=1.9", "ruff>=0.14"]
+retrieval = ["duckdb", "pyarrow", "fastapi", "faiss-cpu", "transformers>=5.16.1,<6", "uvicorn"]
+verl = ["openai-harmony", "pyarrow", "verl>=0.10,<0.11"]
+
+[tool.setuptools.packages.find]
+include = ["lossslice", "lossslice.*"]
+
+[tool.setuptools.package-data]
+lossslice = ["configs/*.yaml", "configs/*.patch", "scripts/*.sh"]
+
+[tool.pytest.ini_options]
+testpaths = ["lossslice/tests", "lossslice/ds41"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
