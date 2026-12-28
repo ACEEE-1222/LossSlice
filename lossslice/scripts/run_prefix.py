@@ -19,6 +19,15 @@ from .run_moe import ARCHITECTURES, _model, verified_gate
 ARMS = ("Full", "SharePrefix", "LossSlice", "Joint")
 
 
+def _model_options(optimizer: str) -> argparse.Namespace:
+    return argparse.Namespace(
+        optimizer=optimizer,
+        dense_mlp_tile_rows=0,
+        non_expert_world_shard=False,
+        decoder_checkpoint_layers=1,
+    )
+
+
 def _panels(path: Path) -> tuple[dict, list[list[dict]], int]:
     catalog = json.loads((path / "manifest.json").read_text())
     groups = []
@@ -121,7 +130,7 @@ def main() -> None:
                     "parity_gate.json": proof,
                 },
             )
-            policy, opt, _ = _model(cfg, args.family, parallel, args.optimizer)
+            policy, opt, _ = _model(cfg, args.family, parallel, _model_options(args.optimizer))
             policy.train()
             wall = tokens = 0
             for group in args.groups:

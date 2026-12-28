@@ -79,3 +79,50 @@ def test_merge_restores_panel_order_and_keeps_empty_patches(tmp_path):
     preds = json.loads((out / "preds.json").read_text())
     assert list(preds) == keys
     assert preds[keys[0]]["model_patch"] == ""
+
+
+def test_prefix_and_replay_model_options_match_run_moe(monkeypatch):
+    from lossslice.config import Experiment
+    from lossslice.scripts import run_moe, run_prefix, run_replay
+    from lossslice.trainers.optimizer import CompactAdamW
+
+    seen = []
+
+    def fake_load(cfg, family, parallel, **kwargs):
+        seen.append((family, kwargs))
+        return torch.nn.Linear(2, 2), 6
+
+    monkeypatch.setattr(run_moe, "load_sharded_checkpoint", fake_load)
+    cfg = Experiment(
+        "sft",
+        "qwen3_moe",
+        "ckpt",
+        "data",
+        "out",
+        ["deepseek_v41"],
+        ["full"],
+        ["exact"],
+        1,
+    )
+    for opt_name, opts, expect_offload in (
+        ("compact-gpu", run_prefix._model_options("compact-gpu"), False),
+        ("compact-cpu", run_prefix._model_options("compact-cpu"), True),
+        ("compact-gpu", run_replay._model_options("compact-gpu"), False),
+    ):
+        seen.clear()
+        _, opt, _ = run_moe._model(cfg, "deepseek_v41", None, opts)
+        assert isinstance(opt, CompactAdamW)
+        assert opt.moments_on_cpu is False
+        assert seen[0][1]["cpu_offload"] is expect_offload
+        assert seen[0][1]["mlp_tile_rows"] == 0
+        assert seen[0][1]["non_expert_world_shard"] is False
+        assert seen[0][1]["decoder_checkpoint_layers"] == 1
+        assert opts.optimizer == opt_name
+
+    # Verify all three script call sites pass _model_options(...) rather than a bare string.
+    import inspect
+
+    prefix_src = inspect.getsource(run_prefix)
+    replay_src = inspect.getsource(run_replay)
+    assert prefix_src.count("_model(cfg, args.family, parallel, _model_options(") == 1
+    assert replay_src.count("_model(cfg, FAMILY, parallel, _model_options(") == 2

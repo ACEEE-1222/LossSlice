@@ -21,6 +21,15 @@ FAMILY = "deepseek_v41"
 REPLAY = {name: STRATEGIES[name] for name in ("Exact", "B256", "B128", "B0")}
 
 
+def _model_options(optimizer: str = "compact-gpu") -> argparse.Namespace:
+    return argparse.Namespace(
+        optimizer=optimizer,
+        dense_mlp_tile_rows=0,
+        non_expert_world_shard=False,
+        decoder_checkpoint_layers=1,
+    )
+
+
 def _supervised(path: Path) -> tuple[list[dict], list[dict]]:
     candidates = [row for row in read_records(path) if 29492 <= len(row["input_ids"]) <= 36044]
     candidates.sort(key=lambda row: (row["instance_id"], len(row["input_ids"])))
@@ -46,7 +55,7 @@ def _sft(
     boundary: Packed,
     steps: int,
 ) -> None:
-    policy, optimizer, _ = _model(cfg, FAMILY, parallel, "compact-gpu")
+    policy, optimizer, _ = _model(cfg, FAMILY, parallel, _model_options("compact-gpu"))
     chief = dist.get_rank() == 0
     wall = tokens = 0
     for i in range(steps + 1):
@@ -89,7 +98,7 @@ def _rollout(
     pairs: list[list[dict]],
     steps: int,
 ) -> None:
-    policy, optimizer, _ = _model(cfg, FAMILY, parallel, "compact-gpu")
+    policy, optimizer, _ = _model(cfg, FAMILY, parallel, _model_options("compact-gpu"))
     policy.eval()
     batches = [Packed.build(pair, "cuda") for pair in pairs[:2]]
     fixed = [

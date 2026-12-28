@@ -49,11 +49,12 @@ python -m lossslice.scripts.run_gate --config "$GATE_CONFIG" --report "$LOSSLICE
 torchrun --standalone --nproc_per_node=8 -m lossslice.scripts.run_moe \
   --task sft --model qwen3_moe --checkpoint "$QWEN" --nodes 0 --cp 8 \
   --families hysparse2 deepseek_v41 --cohort-dirs --lengths 32768 \
+  --optimizer compact-gpu --repeat 7 \
   --data "$COHORTS" --data-stats "$COHORTS/dataset_stats.json" \
   --gate "$LOSSLICE_ROOT/gate.json" --out "$LOSSLICE_ROOT/scale"
 ```
 
-For larger layouts use the corresponding multi-node `torchrun` rendezvous arguments and list the node indices in `--nodes`. Use `--model glm4_moe` for GLM-4.5-Air. `--non-expert-world-shard` shards non-expert tensors across the full world while keeping routed experts on their expert groups.
+For larger layouts use the corresponding multi-node `torchrun` rendezvous arguments and list the node indices in `--nodes`. Use `--model qwen3` for dense Qwen3-32B and `--model glm4_moe` for GLM-4.5-Air. `--optimizer compact-gpu` runs `CompactAdamW` (FP32 master weights and gradients with GPU-resident BF16 moments), and `--repeat 7` runs two warmup updates followed by five measured updates. `--non-expert-world-shard` shards non-expert tensors across the full world while keeping routed experts on their expert groups.
 
 - **SFT.** `prepare_openresearcher_moe select` reads `verified-seed-*.jsonl.gz` with one trajectory per question. Records contain `qid`, `seed`, `messages`, `tools` and `source_tool_calls`. The `tokenize` subcommand uses the chosen checkpoint's template and writes `<length>/records.jsonl.gz`. Use `--family qwen` or `--family glm`.
 - **Frozen GRPO.** Use `run_moe --task grpo --epochs 1 2 4` with paired trajectories under the same length directories. Each pair shares a `frozen_prompt_id`. Supply `environment_reward` of 0 and 1 and corresponding `group_advantage` values. [run_prefix](../lossslice/scripts/run_prefix.py) compares prefix sharing, slicing and both together on shared-prefix groups.
