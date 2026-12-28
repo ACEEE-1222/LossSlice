@@ -119,8 +119,9 @@ Read [docs/DESIGN.md](docs/DESIGN.md) for the end-to-end data flow from a loss m
 ## Citation
 
 ```bibtex
-@misc{lossslice2026,
+@misc{hong2026lossslice,
   title={LossSlice: Decoupling Context Access from Token Updates in Shared-KV Transformers},
+  author={Hong, Zhiyi and Li, Shilin and Han, Shoukun and Ding, Yuyang and Yuan, Mingqing and Li, Juntao},
   year={2026}
 }
 ```
