@@ -6,8 +6,7 @@
 
 <p><strong>Decoupling Context Access from Token Updates in Shared-KV Transformers</strong></p>
 
-<!-- Replace #citation with https://arxiv.org/abs/XXXX.XXXXX once posted on arXiv -->
-[![Paper](https://img.shields.io/badge/Paper-arXiv-b31b1b.svg)](#citation)
+[![Paper](https://img.shields.io/badge/Paper-arXiv:2612.46746-b31b1b.svg)](https://arxiv.org/abs/2612.46746)
 [![Project Page](https://img.shields.io/badge/Project-Page-1f6feb.svg)](https://aceee-1222.github.io/LossSlice/)
 
 <p>
@@ -122,7 +121,10 @@ Read [docs/DESIGN.md](docs/DESIGN.md) for the end-to-end data flow from a loss m
 @misc{hong2026lossslice,
   title={LossSlice: Decoupling Context Access from Token Updates in Shared-KV Transformers},
   author={Hong, Zhiyi and Li, Shilin and Han, Shoukun and Ding, Yuyang and Yuan, Mingqing and Li, Juntao},
-  year={2026}
+  year={2026},
+  eprint={2612.46746},
+  archivePrefix={arXiv},
+  url={https://arxiv.org/abs/2612.46746}
 }
 ```
 
